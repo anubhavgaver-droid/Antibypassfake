@@ -23,5 +23,5 @@ BLOCK_DATACENTER = "1"      # block visitors coming from server/hosting networks
 BIND_IP = "1"               # the same IP must open the page and finish it
 BAN_AFTER = "3"             # bypass attempts in 24h before a user is blocked
 BLOCK_ASNS = ""             # extra network numbers to block, comma separated
-TURNSTILE_SITE = ""         # optional Cloudflare Turnstile keys
-TURNSTILE_SECRET = ""
+TURNSTILE_SITE = "0x4AAAAAAEW2Ci6bkvsSt9JE"         # optional Cloudflare Turnstile keys
+TURNSTILE_SECRET = "0x4AAAAAAEW2CrKKwntMxBfDSRfXUr48arA"
