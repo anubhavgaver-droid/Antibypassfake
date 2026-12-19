@@ -12,7 +12,7 @@ function claim(){
   if(j.status==='verified'&&j.bot){var u='https://t.me/'+j.bot+'?start=ok_'+t;msg('✅ Verified! Returning to the bot...');$('b').href=u;$('b').hidden=false;location.href=u;}
   else if(j.status==='retry'){msg('Security check failed. Please reload and try again.');}
   else fail(j.status);}).catch(function(){msg('Network error. Please reload.');});}
-fetch('/api/open?token='+t).then(function(r){return r.json()}).then(function(j){
+fetch('/api/open?token='+t+'&ref='+encodeURIComponent(document.referrer||'')).then(function(r){return r.json()}).then(function(j){
  if(j.status==='verified'){claim();return;}
  if(j.status!=='ok'){fail(j.status);return;}
  if(j.site){need=true;var s=document.createElement('script');s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';s.async=true;
