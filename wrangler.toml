@@ -10,7 +10,7 @@ binding = "ASSETS"
 binding = "DB"
 database_name = "linkdb"
 # your D1 database id (Cloudflare > D1 > your database > Overview)
-database_id = ""ca88e512-6840-4b74-b38c-9d5be12c6ef3"
+database_id = "ca88e512-6840-4b74-b38c-9d5be12c6ef3"
 
 [vars]
 API_KEY = "CHANGE-ME-secret-for-your-bots"
