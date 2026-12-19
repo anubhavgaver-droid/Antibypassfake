@@ -1,0 +1,17 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Admin</title>
+<style>[hidden]{display:none!important}body{margin:0;font-family:system-ui,sans-serif;background:#f6f8fc;color:#0f172a}main{max-width:900px;margin:auto;padding:16px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px;margin-bottom:14px;overflow:auto}input,button{padding:12px;border-radius:10px;border:1px solid #cbd5e1;font-size:16px;margin:4px 0}button{background:#2563eb;color:#fff;border:0}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;border-bottom:1px solid #e2e8f0;text-align:left;word-break:break-all}</style></head><body><main>
+<div class="card" id="lg"><h3>Admin login</h3><input id="pw" type="password" placeholder="Admin password"><br><button id="go">Login</button><p id="le"></p></div>
+<div id="ad" hidden><div class="card"><h3>Summary (status / reason)</h3><table><thead><tr><th>Status</th><th>Reason</th><th>Count</th><th>Avg sec</th></tr></thead><tbody id="s"></tbody></table></div>
+<div class="card"><h3>Last 50 attempts</h3><table><thead><tr><th>Time</th><th>User</th><th>Status</th><th>Reason</th><th>Sec</th><th>Referrer</th><th>ASN</th></tr></thead><tbody id="r"></tbody></table></div></div></main>
+<script>
+var $=function(i){return document.getElementById(i)},P=sessionStorage.getItem('ap')||'';
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function load(){fetch('/api/admin/data',{headers:{'x-admin':P}}).then(function(r){return r.json().then(function(j){return{s:r.status,j:j}})}).then(function(x){
+ if(x.s!==200){sessionStorage.removeItem('ap');$('lg').hidden=false;$('ad').hidden=true;$('le').textContent=P?'Wrong password.':'';return;}
+ $('lg').hidden=true;$('ad').hidden=false;
+ $('s').innerHTML=x.j.stats.map(function(a){return '<tr><td>'+esc(a.status)+'</td><td>'+esc(a.reason)+'</td><td>'+a.c+'</td><td>'+(a.avg_sec==null?'-':a.avg_sec)+'</td></tr>'}).join('')||'<tr><td colspan="4">No data yet.</td></tr>';
+ $('r').innerHTML=x.j.recent.map(function(a){return '<tr><td>'+new Date(a.created).toLocaleString()+'</td><td>'+esc(a.user_id)+'</td><td>'+esc(a.status)+'</td><td>'+esc(a.reason)+'</td><td>'+(a.sec==null?'-':a.sec)+'</td><td>'+esc(a.ref)+'</td><td>'+(a.asn||'')+'</td></tr>'}).join('');});}
+$('go').onclick=function(){P=$('pw').value;sessionStorage.setItem('ap',P);load();};if(P)load();
+</script></body></html>
