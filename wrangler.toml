@@ -1,0 +1,27 @@
+name = "antibypass-pro"
+main = "src/worker.js"
+compatibility_date = "2024-12-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "linkdb"
+# your D1 database id (Cloudflare > D1 > your database > Overview)
+database_id = "c608f1cd-1d3b-4987-9a5c-1936c12c9870"
+
+[vars]
+API_KEY = "CHANGE-ME-secret-for-your-bots"
+ADMIN_PASS = "CHANGE-ME-admin-password"
+MIN_SECONDS = "30"          # fastest a real user can finish
+MAX_SECONDS = "600"         # link dies after this
+REFERER_MODE = "off"        # change to "strict" after you confirm in the admin panel
+ALLOWED_REFERERS = "inshorturl.com"   # comma separated shortener domains
+BLOCK_DATACENTER = "1"      # block visitors coming from server/hosting networks
+BIND_IP = "1"               # the same IP must open the page and finish it
+BAN_AFTER = "3"             # bypass attempts in 24h before a user is blocked
+BLOCK_ASNS = ""             # extra network numbers to block, comma separated
+TURNSTILE_SITE = ""         # optional Cloudflare Turnstile keys
+TURNSTILE_SECRET = ""
