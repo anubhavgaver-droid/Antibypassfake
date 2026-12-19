@@ -2,6 +2,7 @@ const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: 
 const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
 const num = (v, d) => { const n = parseInt(v); return isNaN(n) ? d : n; };
 const PAGE_WAIT = 6000;
+const netOf = s => (s || '').includes(':') ? s.split(':').slice(0, 4).join(':') : (s || '').split('.').slice(0, 3).join('.');
 // common hosting / cloud networks (bypass tools usually run from these)
 const DC = new Set([16509, 14618, 396982, 15169, 8075, 14061, 16276, 24940, 63949, 20473, 51167, 31898, 45102, 45090]);
 const getRow = (env, t) => env.DB.prepare('SELECT * FROM abp_tokens WHERE token=?').bind(t).first();
@@ -42,7 +43,8 @@ export default {
         if (!r) return J({ status: 'invalid' }, 404);
         if (r.status !== 'pending') return J({ status: r.status, bot: r.bot });
         if (now - r.created > r.max_s * 1000) return J({ status: 'expired' });
-        if (!r.opened) await env.DB.prepare('UPDATE abp_tokens SET opened=? WHERE token=?').bind(now, r.token).run();
+        if (!r.opened) await env.DB.prepare('UPDATE abp_tokens SET opened=?,ip=?,asn=?,ref=?,ua=? WHERE token=?')
+          .bind(now, ip, asn, hostOf(q.get('ref') || ''), (req.headers.get('user-agent') || '').slice(0, 120), r.token).run();
         return J({ status: 'ok', wait: PAGE_WAIT / 1000, site: env.TURNSTILE_SITE || '' });
       }
       if (p === '/api/claim' && req.method === 'POST') {
@@ -57,7 +59,7 @@ export default {
         }
         let why = '';
         if (env.BLOCK_DATACENTER !== '0' && (DC.has(asn) || (env.BLOCK_ASNS || '').split(',').map(s => s.trim()).includes(String(asn)))) why = 'datacenter';
-        else if (env.BIND_IP !== '0' && r.ip && r.ip !== ip) why = 'ip_changed';
+        else if (env.BIND_IP !== '0' && r.ip && netOf(r.ip) !== netOf(ip)) why = 'ip_changed';
         else if (!r.opened || now - r.opened < PAGE_WAIT - 500) why = 'page_too_fast';
         else if (el < r.min_s * 1000) why = 'too_fast';
         else if (env.REFERER_MODE === 'strict' && !refOk(env, r.ref)) why = 'no_referer';
@@ -86,8 +88,6 @@ export default {
       }
       const m = p.match(/^\/v\/([a-f0-9]{16})$/);
       if (m) {
-        await env.DB.prepare('UPDATE abp_tokens SET ip=?,asn=?,ref=?,ua=? WHERE token=? AND ip IS NULL')
-          .bind(ip, asn, hostOf(req.headers.get('referer') || ''), (req.headers.get('user-agent') || '').slice(0, 120), m[1]).run();
         let r = await env.ASSETS.fetch(new Request(u.origin + '/verify', req));
         if (r.status >= 300 && r.status < 400 && r.headers.get('location'))
           r = await env.ASSETS.fetch(new Request(new URL(r.headers.get('location'), u.origin), req));
