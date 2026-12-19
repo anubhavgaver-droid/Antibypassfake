@@ -2,6 +2,9 @@ const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: 
 const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
 const num = (v, d) => { const n = parseInt(v); return isNaN(n) ? d : n; };
 const PAGE_WAIT = 6000;
+const HOST_RE = /contabo|hetzner|ovh|digitalocean|linode|vultr|choopa|m247|leaseweb|scaleway|ionos|amazon|aws|microsoft|azure|oracle|alibaba|tencent|hosting|datacenter|data center|vps|colocation|quadranet|psychz|cloudcone|serverius|worldstream|hostinger|namecheap|godaddy|dedicated|server/i;
+const BOT_UA = /headless|phantom|puppeteer|playwright|selenium|python|curl|wget|httpclient|java\/|go-http|node-fetch|axios|scrapy|bot|spider|crawler/i;
+const tzn = s => String(s || '').replace('Asia/Calcutta', 'Asia/Kolkata');
 const netOf = s => (s || '').includes(':') ? s.split(':').slice(0, 4).join(':') : (s || '').split('.').slice(0, 3).join('.');
 // common hosting / cloud networks (bypass tools usually run from these)
 const DC = new Set([16509, 14618, 396982, 15169, 8075, 14061, 16276, 24940, 63949, 20473, 51167, 31898, 45102, 45090]);
@@ -57,16 +60,34 @@ export default {
           await env.DB.prepare("UPDATE abp_tokens SET status='expired',claimed=? WHERE token=?").bind(now, r.token).run();
           return J({ status: 'expired' });
         }
-        let why = '';
-        if (env.BLOCK_DATACENTER !== '0' && (DC.has(asn) || (env.BLOCK_ASNS || '').split(',').map(s => s.trim()).includes(String(asn)))) why = 'datacenter';
-        else if (env.BIND_IP !== '0' && r.ip && netOf(r.ip) !== netOf(ip)) why = 'ip_changed';
-        else if (!r.opened || now - r.opened < PAGE_WAIT - 500) why = 'page_too_fast';
-        else if (el < r.min_s * 1000) why = 'too_fast';
-        else if (env.REFERER_MODE === 'strict' && !refOk(env, r.ref)) why = 'no_referer';
-        if (!why && env.TURNSTILE_SECRET && !(await turnstile(env, b.ts, ip))) return J({ status: 'retry' });
+        const sg = (b.sg && typeof b.sg === 'object') ? b.sg : {};
+        const ua = req.headers.get('user-agent') || '', org = (req.cf && req.cf.asOrganization) || '';
+        const hard = [], soft = []; let score = 0;
+        const add = (n, s) => { soft.push(n); score += s; };
+        // ---- hard checks: any one of these = bypass ----
+        const extra = (env.BLOCK_ASNS || '').split(',').map(s => s.trim()).filter(Boolean);
+        if (env.BLOCK_DATACENTER !== '0' && (DC.has(asn) || extra.includes(String(asn)) || HOST_RE.test(org))) hard.push('datacenter');
+        if (BOT_UA.test(ua)) hard.push('bot_ua');
+        if (sg.wd) hard.push('webdriver');
+        if (!r.opened || now - r.opened < PAGE_WAIT - 500) hard.push('page_too_fast');
+        else if (el < r.min_s * 1000) hard.push('too_fast');
+        if (!(sg.tr && sg.ia > 0)) hard.push('no_human_input');
+        const mode = env.REFERER_MODE || 'off';
+        if (mode === 'strict' && !refOk(env, r.ref)) hard.push('no_referer');
+        // ---- soft checks: points add up, fail at SCORE_FAIL (default 3) ----
+        if (env.BIND_IP !== '0' && r.ip && netOf(r.ip) !== netOf(ip)) add('net_changed', 2);
+        if (mode === 'score') { if (!r.ref) add('ref_empty', 2); else if (!refOk(env, r.ref)) add('ref_other', 3); }
+        const ctz = req.cf && req.cf.timezone;
+        if (ctz && sg.tz && tzn(ctz) !== tzn(sg.tz)) add('tz_mismatch', 1);
+        if (/mobile|android|iphone/i.test(ua) && sg.tp === 0) add('no_touch', 2);
+        if (sg.lg === 0) add('no_lang', 2);
+        if (!(sg.sw * sg.sh > 0)) add('no_screen', 3);
+        const bad = hard.length > 0 || score >= num(env.SCORE_FAIL, 3);
+        if (!hard.length && env.TURNSTILE_SECRET && !(await turnstile(env, b.ts, ip))) return J({ status: 'retry' });
+        const why = hard.concat(soft).join(',');
         await env.DB.prepare('UPDATE abp_tokens SET status=?,reason=?,claimed=? WHERE token=?')
-          .bind(why ? 'bypass' : 'verified', why, now, r.token).run();
-        return J({ status: why ? 'bypass' : 'verified', bot: r.bot });
+          .bind(bad ? 'bypass' : 'verified', why, now, r.token).run();
+        return J({ status: bad ? 'bypass' : 'verified', bot: r.bot });
       }
       if (p === '/api/check') {
         if (!key) return J({ status: 'error', message: 'bad key' }, 401);
