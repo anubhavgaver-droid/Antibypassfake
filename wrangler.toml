@@ -14,7 +14,7 @@ database_id = "ca88e512-6840-4b74-b38c-9d5be12c6ef3"
 
 [vars]
 API_KEY = "CHANGE-ME-secret-for-your-bots"
-ADMIN_PASS = "CHANGE-ME-admin-password"
+ADMIN_PASS = "1212@2121"
 MIN_SECONDS = "30"          # fastest a real user can finish
 MAX_SECONDS = "600"         # link dies after this
 REFERER_MODE = "off"        # change to "strict" after you confirm in the admin panel
