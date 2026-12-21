@@ -1,28 +1,23 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="origin"><title>Verifying...</title>
 <style>[hidden]{display:none!important}body{margin:0;font-family:system-ui,sans-serif;background:#0b1120;color:#e2e8f0;text-align:center}
-.c{max-width:380px;margin:0 auto;padding:20vh 20px}a,button{display:block;width:100%;box-sizing:border-box;margin-top:18px;padding:14px;border:0;border-radius:12px;background:linear-gradient(90deg,#2563eb,#7c3aed);color:#fff;text-decoration:none;font:600 16px system-ui,sans-serif}</style></head>
-<body><div class="c"><h2>Verification</h2><p id="m">Checking your link...</p><div id="ts"></div><button id="go" hidden>Tap to continue</button><a id="b" hidden>Back to the bot</a></div>
+.c{max-width:380px;margin:0 auto;padding:20vh 20px}a{display:block;margin-top:18px;padding:14px;border-radius:12px;background:linear-gradient(90deg,#2563eb,#7c3aed);color:#fff;text-decoration:none;font-weight:600}</style></head>
+<body><div class="c"><h2>Verification</h2><p id="m">Checking your link...</p><div id="ts"></div><a id="b" hidden>Back to the bot</a></div>
+<script>window.FP="__FP__";</script>
 <script>
-var t=location.pathname.split('/')[2]||'',$=function(i){return document.getElementById(i)},ts='',need=false,ia=0,tr=0,busy=false;
+var t=location.pathname.split('/')[2]||'',$=function(i){return document.getElementById(i)},ts='',need=false,tries=0;
 function msg(x){$('m').textContent=x;}
 function fail(s){msg(s==='bypass'?'❌ Verification failed. Please complete the shortener steps properly and ask the bot for a new link.':s==='expired'?'This link has expired. Please ask the bot for a new one.':'This link is not valid.');}
-['touchstart','pointerdown','pointermove','scroll','keydown'].forEach(function(n){addEventListener(n,function(e){if(e.isTrusted)ia++;},{passive:true,capture:true});});
-function sig(){var z='';try{z=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(x){}
- return{wd:navigator.webdriver?1:0,lg:(navigator.languages||[]).length,sw:screen.width||0,sh:screen.height||0,tp:navigator.maxTouchPoints||0,tz:z,ia:ia,tr:tr};}
 function claim(){
- if(busy)return;
- if(need&&!ts){msg('Please complete the security check, then tap again.');return;}
- busy=true;$('go').hidden=true;msg('Checking...');
- fetch('/api/claim',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:t,ts:ts,sg:sig()})}).then(function(r){return r.json()}).then(function(j){
+ if(need&&!ts){if(++tries>40){msg('Security check did not finish. Please reload.');return;}setTimeout(claim,500);return;}
+ fetch('/api/claim',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:t,ts:ts,fp:window.FP||''})}).then(function(r){return r.json()}).then(function(j){
   if(j.status==='verified'&&j.bot){var u='https://t.me/'+j.bot+'?start=ok_'+t;msg('✅ Verified! Returning to the bot...');$('b').href=u;$('b').hidden=false;location.href=u;}
   else if(j.status==='retry'){msg('Security check failed. Please reload and try again.');}
-  else fail(j.status);}).catch(function(){busy=false;msg('Network error. Please reload.');});}
-$('go').onclick=function(e){tr=e.isTrusted?1:0;claim();};
-fetch('/api/open?token='+t+'&ref='+encodeURIComponent(document.referrer||'')).then(function(r){return r.json()}).then(function(j){
- if(j.status==='verified'){msg('✅ Already verified.');return;}
+  else fail(j.status);}).catch(function(){msg('Network error. Please reload.');});}
+fetch('/api/open?token='+t).then(function(r){return r.json()}).then(function(j){
+ if(j.status==='verified'){claim();return;}
  if(j.status!=='ok'){fail(j.status);return;}
  if(j.site){need=true;var s=document.createElement('script');s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';s.async=true;
   s.onload=function(){turnstile.render('#ts',{sitekey:j.site,callback:function(x){ts=x;}});};document.head.appendChild(s);}
- var w=j.wait;(function tick(){if(w>0){msg('Verifying... '+w+'s');w--;setTimeout(tick,1000);}else{msg('Almost done.');$('go').hidden=false;}})();
+ var w=j.wait;(function tick(){if(w>0){msg('Verifying... '+w+'s');w--;setTimeout(tick,1000);}else claim();})();
 }).catch(function(){msg('Network error. Please reload.');});
 </script></body></html>
