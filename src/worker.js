@@ -2,17 +2,24 @@ const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: 
 const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
 const num = (v, d) => { const n = parseInt(v); return isNaN(n) ? d : n; };
 const PAGE_WAIT = 6000;
-const HOST_RE = /contabo|hetzner|ovh|digitalocean|linode|vultr|choopa|m247|leaseweb|scaleway|ionos|amazon|aws|microsoft|azure|oracle|alibaba|tencent|hosting|datacenter|data center|vps|colocation|quadranet|psychz|cloudcone|serverius|worldstream|hostinger|namecheap|godaddy|dedicated|server/i;
-const BOT_UA = /headless|phantom|puppeteer|playwright|selenium|python|curl|wget|httpclient|java\/|go-http|node-fetch|axios|scrapy|bot|spider|crawler/i;
-const tzn = s => String(s || '').replace('Asia/Calcutta', 'Asia/Kolkata');
-const netOf = s => (s || '').includes(':') ? s.split(':').slice(0, 4).join(':') : (s || '').split('.').slice(0, 3).join('.');
 // common hosting / cloud networks (bypass tools usually run from these)
 const DC = new Set([16509, 14618, 396982, 15169, 8075, 14061, 16276, 24940, 63949, 20473, 51167, 31898, 45102, 45090]);
 const getRow = (env, t) => env.DB.prepare('SELECT * FROM abp_tokens WHERE token=?').bind(t).first();
 const hostOf = s => { try { return new URL(s).hostname.toLowerCase(); } catch { return ''; } };
-function refOk(env, host) {
-  const l = (env.ALLOWED_REFERERS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  return !!host && l.some(a => host === a || host.endsWith('.' + a));
+const list = v => (v || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+// how the visitor arrived: through the shortener (web or its Android app) or by pasting a copied link
+function entryOk(env, r, self) {
+  const mode = env.REFERER_MODE || 'any';
+  if (mode === 'off') return true;
+  const host = (r.ref || '').toLowerCase(), xrw = (r.xrw || '').toLowerCase(), ua = (r.ua || '').toLowerCase();
+  const tgHost = host === 't.me' || host.endsWith('.t.me') || host === 'telegram.org' || host.endsWith('.telegram.org');
+  const badRef = !host || host === self || tgHost;
+  if (mode === 'strict') {
+    const rl = list(env.ALLOWED_REFERERS), xl = list(env.ALLOW_XRW), ul = list(env.ALLOW_UA);
+    if (rl.length || xl.length || ul.length)
+      return (!badRef && rl.some(d => host === d || host.endsWith('.' + d))) || (!!xrw && xl.includes(xrw)) || ul.some(x => ua.includes(x));
+  }
+  return !badRef || (!!xrw && !xrw.startsWith('org.telegram'));
 }
 async function turnstile(env, token, ip) {
   const f = new FormData();
@@ -46,8 +53,7 @@ export default {
         if (!r) return J({ status: 'invalid' }, 404);
         if (r.status !== 'pending') return J({ status: r.status, bot: r.bot });
         if (now - r.created > r.max_s * 1000) return J({ status: 'expired' });
-        if (!r.opened) await env.DB.prepare('UPDATE abp_tokens SET opened=?,ip=?,asn=?,ref=?,ua=? WHERE token=?')
-          .bind(now, ip, asn, hostOf(q.get('ref') || ''), (req.headers.get('user-agent') || '').slice(0, 120), r.token).run();
+        if (!r.opened) await env.DB.prepare('UPDATE abp_tokens SET opened=? WHERE token=?').bind(now, r.token).run();
         return J({ status: 'ok', wait: PAGE_WAIT / 1000, site: env.TURNSTILE_SITE || '' });
       }
       if (p === '/api/claim' && req.method === 'POST') {
@@ -60,34 +66,16 @@ export default {
           await env.DB.prepare("UPDATE abp_tokens SET status='expired',claimed=? WHERE token=?").bind(now, r.token).run();
           return J({ status: 'expired' });
         }
-        const sg = (b.sg && typeof b.sg === 'object') ? b.sg : {};
-        const ua = req.headers.get('user-agent') || '', org = (req.cf && req.cf.asOrganization) || '';
-        const hard = [], soft = []; let score = 0;
-        const add = (n, s) => { soft.push(n); score += s; };
-        // ---- hard checks: any one of these = bypass ----
-        const extra = (env.BLOCK_ASNS || '').split(',').map(s => s.trim()).filter(Boolean);
-        if (env.BLOCK_DATACENTER !== '0' && (DC.has(asn) || extra.includes(String(asn)) || HOST_RE.test(org))) hard.push('datacenter');
-        if (BOT_UA.test(ua)) hard.push('bot_ua');
-        if (sg.wd) hard.push('webdriver');
-        if (!r.opened || now - r.opened < PAGE_WAIT - 500) hard.push('page_too_fast');
-        else if (el < r.min_s * 1000) hard.push('too_fast');
-        if (!(sg.tr && sg.ia > 0)) hard.push('no_human_input');
-        const mode = env.REFERER_MODE || 'off';
-        if (mode === 'strict' && !refOk(env, r.ref)) hard.push('no_referer');
-        // ---- soft checks: points add up, fail at SCORE_FAIL (default 3) ----
-        if (env.BIND_IP !== '0' && r.ip && netOf(r.ip) !== netOf(ip)) add('net_changed', 2);
-        if (mode === 'score') { if (!r.ref) add('ref_empty', 2); else if (!refOk(env, r.ref)) add('ref_other', 3); }
-        const ctz = req.cf && req.cf.timezone;
-        if (ctz && sg.tz && tzn(ctz) !== tzn(sg.tz)) add('tz_mismatch', 1);
-        if (/mobile|android|iphone/i.test(ua) && sg.tp === 0) add('no_touch', 2);
-        if (sg.lg === 0) add('no_lang', 2);
-        if (!(sg.sw * sg.sh > 0)) add('no_screen', 3);
-        const bad = hard.length > 0 || score >= num(env.SCORE_FAIL, 3);
-        if (!hard.length && env.TURNSTILE_SECRET && !(await turnstile(env, b.ts, ip))) return J({ status: 'retry' });
-        const why = hard.concat(soft).join(',');
+        let why = '';
+        if (env.BLOCK_DATACENTER !== '0' && (DC.has(asn) || (env.BLOCK_ASNS || '').split(',').map(s => s.trim()).includes(String(asn)))) why = 'datacenter';
+        else if (env.BIND_IP !== '0' && r.ip && (env.BIND_IP === 'ip' ? r.ip !== ip : r.asn && r.asn !== asn)) why = 'network_changed';
+        else if (!r.opened || now - r.opened < PAGE_WAIT - 500) why = 'page_too_fast';
+        else if (el < r.min_s * 1000) why = 'too_fast';
+        else if (!entryOk(env, r, u.hostname)) why = 'bad_entry';
+        if (!why && env.TURNSTILE_SECRET && !(await turnstile(env, b.ts, ip))) return J({ status: 'retry' });
         await env.DB.prepare('UPDATE abp_tokens SET status=?,reason=?,claimed=? WHERE token=?')
-          .bind(bad ? 'bypass' : 'verified', why, now, r.token).run();
-        return J({ status: bad ? 'bypass' : 'verified', bot: r.bot });
+          .bind(why ? 'bypass' : 'verified', why, now, r.token).run();
+        return J({ status: why ? 'bypass' : 'verified', bot: r.bot });
       }
       if (p === '/api/check') {
         if (!key) return J({ status: 'error', message: 'bad key' }, 401);
@@ -99,16 +87,19 @@ export default {
           return J({ status: 'verified' });
         }
         if (r.status === 'pending' && now - r.created > r.max_s * 1000) return J({ status: 'expired' });
-        return J({ status: r.status });
+        return J({ status: r.status, reason: r.reason || '' });
       }
       if (p === '/api/admin/data') {
         if (!adm) return J({ status: 'error' }, 401);
         const s = await env.DB.prepare("SELECT status, COALESCE(reason,'') reason, COUNT(*) c, ROUND(AVG((claimed-created)/1000.0),1) avg_sec FROM abp_tokens GROUP BY status, reason").all();
-        const rc = await env.DB.prepare("SELECT created,user_id,status,COALESCE(reason,'') reason,ROUND((claimed-created)/1000.0,1) sec,COALESCE(ref,'') ref,asn FROM abp_tokens ORDER BY created DESC LIMIT 50").all();
+        const rc = await env.DB.prepare("SELECT created,user_id,status,COALESCE(reason,'') reason,ROUND((claimed-created)/1000.0,1) sec,COALESCE(ref,'') ref,COALESCE(xrw,'') xrw,COALESCE(sfs,'') sfs,SUBSTR(COALESCE(ua,''),1,70) ua,asn FROM abp_tokens ORDER BY created DESC LIMIT 50").all();
         return J({ status: 'success', stats: s.results, recent: rc.results });
       }
       const m = p.match(/^\/v\/([a-f0-9]{16})$/);
       if (m) {
+        await env.DB.prepare('UPDATE abp_tokens SET ip=?,asn=?,ref=?,ua=?,xrw=?,sfs=? WHERE token=? AND ip IS NULL')
+          .bind(ip, asn, hostOf(req.headers.get('referer') || ''), (req.headers.get('user-agent') || '').slice(0, 160),
+            (req.headers.get('x-requested-with') || '').slice(0, 80), req.headers.get('sec-fetch-site') || '', m[1]).run();
         let r = await env.ASSETS.fetch(new Request(u.origin + '/verify', req));
         if (r.status >= 300 && r.status < 400 && r.headers.get('location'))
           r = await env.ASSETS.fetch(new Request(new URL(r.headers.get('location'), u.origin), req));
