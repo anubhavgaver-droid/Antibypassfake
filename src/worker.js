@@ -54,7 +54,7 @@ export default {
       if (p === '/api/create') {
         if (!key) return J({ status: 'error', message: 'bad key' }, 401);
         const user = String(q.get('user') || '');
-        if (user) {
+        if (user && !list(env.OWNER_IDS).includes(user)) {   // owners are never banned
           const b = await env.DB.prepare("SELECT COUNT(*) c FROM abp_tokens WHERE user_id=? AND status='bypass' AND created>?").bind(user, now - 86400000).first();
           if (b.c >= num(env.BAN_AFTER, 3)) return J({ status: 'banned' });
         }
