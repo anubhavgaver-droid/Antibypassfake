@@ -1,0 +1,2 @@
+ALTER TABLE abp_tokens ADD COLUMN xrw TEXT;
+ALTER TABLE abp_tokens ADD COLUMN sfs TEXT;
