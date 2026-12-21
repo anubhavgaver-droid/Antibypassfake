@@ -25,3 +25,4 @@ BAN_AFTER = "3"             # bypass attempts in 24h before a user is blocked
 BLOCK_ASNS = ""             # extra network numbers to block, comma separated
 TURNSTILE_SITE = ""         # optional Cloudflare Turnstile keys
 TURNSTILE_SECRET = ""
+OWNER_IDS = "5898522531"
