@@ -4,6 +4,22 @@ const num = (v, d) => { const n = parseInt(v); return isNaN(n) ? d : n; };
 const PAGE_WAIT = 6000;
 // common hosting / cloud networks (bypass tools usually run from these)
 const DC = new Set([16509, 14618, 396982, 15169, 8075, 14061, 16276, 24940, 63949, 20473, 51167, 31898, 45102, 45090]);
+const enc = new TextEncoder();
+const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function hmac(env, data) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(env.API_KEY || 'k'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64u(await crypto.subtle.sign('HMAC', k, enc.encode(data)));
+}
+async function signFp(env, o) { const body = b64u(enc.encode(JSON.stringify(o))); return body + '.' + await hmac(env, body); }
+async function readFp(env, s, token) {
+  try {
+    const [body, sig] = String(s || '').split('.');
+    if (!body || sig !== await hmac(env, body)) return null;
+    const bin = atob(body.replace(/-/g, '+').replace(/_/g, '/'));
+    const o = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+    return o.t === token ? o : null;
+  } catch { return null; }
+}
 const getRow = (env, t) => env.DB.prepare('SELECT * FROM abp_tokens WHERE token=?').bind(t).first();
 const hostOf = s => { try { return new URL(s).hostname.toLowerCase(); } catch { return ''; } };
 const list = v => (v || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
@@ -66,15 +82,18 @@ export default {
           await env.DB.prepare("UPDATE abp_tokens SET status='expired',claimed=? WHERE token=?").bind(now, r.token).run();
           return J({ status: 'expired' });
         }
+        const f = await readFp(env, b.fp, r.token);
+        const bad = a => env.BLOCK_DATACENTER !== '0' && (DC.has(a) || (env.BLOCK_ASNS || '').split(',').map(x => x.trim()).includes(String(a)));
         let why = '';
-        if (env.BLOCK_DATACENTER !== '0' && (DC.has(asn) || (env.BLOCK_ASNS || '').split(',').map(s => s.trim()).includes(String(asn)))) why = 'datacenter';
-        else if (env.BIND_IP !== '0' && r.ip && (env.BIND_IP === 'ip' ? r.ip !== ip : r.asn && r.asn !== asn)) why = 'network_changed';
+        if (!f) why = 'no_fp';
+        else if (bad(f.asn) || bad(asn)) why = 'datacenter';
+        else if (env.BIND_IP !== '0' && (env.BIND_IP === 'ip' ? f.ip !== ip : f.asn && f.asn !== asn)) why = 'network_changed';
         else if (!r.opened || now - r.opened < PAGE_WAIT - 500) why = 'page_too_fast';
         else if (el < r.min_s * 1000) why = 'too_fast';
-        else if (!entryOk(env, r, u.hostname)) why = 'bad_entry';
+        else if (!entryOk(env, f, u.hostname)) why = 'bad_entry';
         if (!why && env.TURNSTILE_SECRET && !(await turnstile(env, b.ts, ip))) return J({ status: 'retry' });
-        await env.DB.prepare('UPDATE abp_tokens SET status=?,reason=?,claimed=? WHERE token=?')
-          .bind(why ? 'bypass' : 'verified', why, now, r.token).run();
+        await env.DB.prepare('UPDATE abp_tokens SET status=?,reason=?,claimed=?,ip=?,asn=?,ref=?,ua=?,xrw=?,sfs=? WHERE token=?')
+          .bind(why ? 'bypass' : 'verified', why, now, (f && f.ip) || ip, (f && f.asn) || asn, (f && f.ref) || '', (f && f.ua) || '', (f && f.xrw) || '', (f && f.sfs) || '', r.token).run();
         return J({ status: why ? 'bypass' : 'verified', bot: r.bot });
       }
       if (p === '/api/check') {
@@ -84,10 +103,10 @@ export default {
         if (r.user_id && r.user_id !== String(q.get('user') || '')) return J({ status: 'wrong_user' });
         if (r.status === 'verified') {
           await env.DB.prepare("UPDATE abp_tokens SET status='used' WHERE token=?").bind(t).run();
-          return J({ status: 'verified' });
+          return J({ status: 'verified', ref: r.ref || '', xrw: r.xrw || '' });
         }
         if (r.status === 'pending' && now - r.created > r.max_s * 1000) return J({ status: 'expired' });
-        return J({ status: r.status, reason: r.reason || '' });
+        return J({ status: r.status, reason: r.reason || '', ref: r.ref || '', xrw: r.xrw || '' });
       }
       if (p === '/api/admin/data') {
         if (!adm) return J({ status: 'error' }, 401);
@@ -97,13 +116,13 @@ export default {
       }
       const m = p.match(/^\/v\/([a-f0-9]{16})$/);
       if (m) {
-        await env.DB.prepare('UPDATE abp_tokens SET ip=?,asn=?,ref=?,ua=?,xrw=?,sfs=? WHERE token=? AND ip IS NULL')
-          .bind(ip, asn, hostOf(req.headers.get('referer') || ''), (req.headers.get('user-agent') || '').slice(0, 160),
-            (req.headers.get('x-requested-with') || '').slice(0, 80), req.headers.get('sec-fetch-site') || '', m[1]).run();
+        const fp = await signFp(env, { t: m[1], ip, asn, ref: hostOf(req.headers.get('referer') || ''), xrw: (req.headers.get('x-requested-with') || '').slice(0, 80),
+          sfs: req.headers.get('sec-fetch-site') || '', ua: (req.headers.get('user-agent') || '').slice(0, 120), ts: now });
         let r = await env.ASSETS.fetch(new Request(u.origin + '/verify', req));
         if (r.status >= 300 && r.status < 400 && r.headers.get('location'))
           r = await env.ASSETS.fetch(new Request(new URL(r.headers.get('location'), u.origin), req));
-        return new Response(r.body, { status: r.status, headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store' } });
+        const html = (await r.text()).replace('__FP__', fp);
+        return new Response(html, { status: r.status, headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store' } });
       }
     } catch (e) { return J({ status: 'error', message: 'server error' }, 500); }
     return env.ASSETS.fetch(req);
